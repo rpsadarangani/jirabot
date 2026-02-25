@@ -9,6 +9,7 @@ build/
 .venv/
 venv/
 .env
+credentials.json
 .mypy_cache/
 .ruff_cache/
 .pytest_cache/

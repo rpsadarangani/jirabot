@@ -1,7 +1,8 @@
-"""Config loading and saving for ~/.jirabot/config.yaml."""
+"""Config and credential management for ~/.jirabot/."""
 
 from __future__ import annotations
 
+import json
 import os
 from pathlib import Path
 
@@ -11,6 +12,10 @@ from jirabot.models import AppConfig
 
 CONFIG_DIR = Path.home() / ".jirabot"
 CONFIG_FILE = CONFIG_DIR / "config.yaml"
+CREDENTIALS_FILE = CONFIG_DIR / "credentials.json"
+
+
+# --- Config ---
 
 
 def load_config() -> AppConfig:
@@ -28,17 +33,49 @@ def save_config(config: AppConfig) -> None:
     CONFIG_FILE.write_text(yaml.dump(data, default_flow_style=False, sort_keys=False))
 
 
+# --- Credentials ---
+
+
+def save_credentials(anthropic_key: str, jira_token: str) -> None:
+    """Write credentials to ~/.jirabot/credentials.json with restricted permissions."""
+    CONFIG_DIR.mkdir(parents=True, exist_ok=True)
+    data = {
+        "anthropic_api_key": anthropic_key,
+        "jira_api_token": jira_token,
+    }
+    CREDENTIALS_FILE.write_text(json.dumps(data, indent=2))
+    CREDENTIALS_FILE.chmod(0o600)
+
+
+def load_credentials() -> dict:
+    """Load credentials from JSON file. Returns empty dict if not found."""
+    if not CREDENTIALS_FILE.exists():
+        return {}
+    try:
+        return json.loads(CREDENTIALS_FILE.read_text())
+    except (json.JSONDecodeError, OSError):
+        return {}
+
+
 def get_jira_token() -> str:
-    """Read JIRA_API_TOKEN from environment."""
-    token = os.environ.get("JIRA_API_TOKEN")
+    """Read Jira API token from credentials.json, fallback to env var."""
+    creds = load_credentials()
+    token = creds.get("jira_api_token") or os.environ.get("JIRA_API_TOKEN")
     if not token:
-        raise SystemExit("Set JIRA_API_TOKEN env var (https://id.atlassian.com/manage-profile/security/api-tokens)")
+        raise SystemExit(
+            "No Jira token found. Run: jirabot init\n"
+            "Or set JIRA_API_TOKEN env var"
+        )
     return token
 
 
 def get_anthropic_key() -> str:
-    """Read ANTHROPIC_API_KEY from environment."""
-    key = os.environ.get("ANTHROPIC_API_KEY")
+    """Read Anthropic API key from credentials.json, fallback to env var."""
+    creds = load_credentials()
+    key = creds.get("anthropic_api_key") or os.environ.get("ANTHROPIC_API_KEY")
     if not key:
-        raise SystemExit("Set ANTHROPIC_API_KEY env var")
+        raise SystemExit(
+            "No Anthropic API key found. Run: jirabot init\n"
+            "Or set ANTHROPIC_API_KEY env var"
+        )
     return key

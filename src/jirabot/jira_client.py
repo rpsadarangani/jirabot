@@ -2,14 +2,48 @@
 
 from __future__ import annotations
 
+import time
 from base64 import b64encode
 from concurrent.futures import ThreadPoolExecutor
 from typing import TYPE_CHECKING
 
 import httpx
 
+from jirabot.exceptions import AuthError, JiraAPIError
+
 if TYPE_CHECKING:
     from jirabot.models import TicketDraft
+
+
+def _raise_for_jira(resp: httpx.Response) -> None:
+    """Raise JiraAPIError with useful detail on failure."""
+    if resp.is_success:
+        return
+    try:
+        body = resp.json()
+        errors = body.get("errorMessages", [])
+        field_errors = body.get("errors", {})
+        detail = "; ".join(errors) if errors else str(field_errors)
+    except Exception:
+        detail = resp.text[:300]
+
+    if resp.status_code == 401:
+        raise AuthError("Invalid Jira credentials. Check JIRA_API_TOKEN and email.")
+    if resp.status_code == 403:
+        raise AuthError("Jira permission denied. Check API token scopes.")
+    raise JiraAPIError(resp.status_code, detail)
+
+
+def _retry_request(fn, max_attempts: int = 3, backoff: float = 1.0):
+    """Retry on transient HTTP errors (429, 502, 503)."""
+    for attempt in range(max_attempts):
+        try:
+            return fn()
+        except httpx.HTTPStatusError as e:
+            if e.response.status_code in (429, 502, 503) and attempt < max_attempts - 1:
+                time.sleep(backoff * (attempt + 1))
+                continue
+            raise
 
 
 class JiraClient:
@@ -33,7 +67,7 @@ class JiraClient:
     def validate_credentials(self) -> dict:
         """GET /myself — quick auth check."""
         resp = self._client.get("/myself")
-        resp.raise_for_status()
+        _raise_for_jira(resp)
         return resp.json()
 
     def create_issue(self, project_key: str, draft: TicketDraft) -> dict:
@@ -49,9 +83,13 @@ class JiraClient:
         }
         if draft.labels:
             body["fields"]["labels"] = draft.labels
-        resp = self._client.post("/issue", json=body)
-        resp.raise_for_status()
-        return resp.json()
+
+        def _do():
+            resp = self._client.post("/issue", json=body)
+            _raise_for_jira(resp)
+            return resp.json()
+
+        return _retry_request(_do)
 
     def create_issues_parallel(
         self, project_key: str, drafts: list[TicketDraft]
@@ -67,15 +105,16 @@ class JiraClient:
     def get_transitions(self, issue_key: str) -> list[dict]:
         """Get available transitions for an issue."""
         resp = self._client.get(f"/issue/{issue_key}/transitions")
-        resp.raise_for_status()
+        _raise_for_jira(resp)
         return resp.json()["transitions"]
 
     def transition_issue(self, issue_key: str, transition_id: str) -> None:
         """Transition an issue to a new status."""
-        self._client.post(
+        resp = self._client.post(
             f"/issue/{issue_key}/transitions",
             json={"transition": {"id": transition_id}},
-        ).raise_for_status()
+        )
+        _raise_for_jira(resp)
 
     def transition_if_needed(self, issue_key: str, target_status: str) -> bool:
         """Transition to target_status if possible. Returns True if transitioned."""
@@ -92,7 +131,7 @@ class JiraClient:
             "/search",
             params={"jql": jql, "maxResults": max_results},
         )
-        resp.raise_for_status()
+        _raise_for_jira(resp)
         return resp.json()["issues"]
 
     @staticmethod
@@ -108,6 +147,25 @@ class JiraClient:
                 }
             ],
         }
+
+    @staticmethod
+    def from_adf(adf: dict) -> str:
+        """Extract plain text from Atlassian Document Format (ADF)."""
+        texts = []
+        for block in adf.get("content", []):
+            for inline in block.get("content", []):
+                if inline.get("type") == "text":
+                    texts.append(inline.get("text", ""))
+        return " ".join(texts)
+
+    def add_comment(self, issue_key: str, body: str) -> dict:
+        """Add a comment to an issue."""
+        resp = self._client.post(
+            f"/issue/{issue_key}/comment",
+            json={"body": self._to_adf(body)},
+        )
+        _raise_for_jira(resp)
+        return resp.json()
 
     def close(self) -> None:
         self._client.close()

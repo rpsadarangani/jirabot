@@ -48,3 +48,21 @@ class TicketDraft(BaseModel):
 class ParseResult(BaseModel):
     tickets: list[TicketDraft]
     reasoning: str = Field(description="Brief explanation of how input was split into tickets")
+
+
+# --- PR models ---
+
+
+class PRTicketDraft(BaseModel):
+    summary: str = Field(description="Jira ticket summary, imperative mood, under 80 chars")
+    description: str = Field(description="Detailed ticket description derived from PR context")
+    issue_type: str = Field(default="Story", description="Issue type: Task, Bug, Story")
+    priority: str = Field(default="Medium", description="Priority: High, Medium, Low")
+    labels: list[str] = Field(default_factory=list, description="Relevant labels")
+
+
+class PRSummary(BaseModel):
+    summary: str = Field(description="Concise 2-3 sentence summary of the PR changes")
+    key_changes: list[str] = Field(description="Bullet points of key changes")
+    impact: str = Field(description="Impact assessment: what does this change affect")
+    review_status: str = Field(description="Current review/merge status in plain English")

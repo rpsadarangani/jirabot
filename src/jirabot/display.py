@@ -44,3 +44,36 @@ def show_created_tickets(results: list[dict], jira_url: str) -> None:
         key = r["key"]
         table.add_row(key, f"{jira_url}/browse/{key}")
     console.print(table)
+
+
+def show_pr_sync_results(results: list[dict]) -> None:
+    """Render PR→Jira sync results table."""
+    table = Table(title="PR → Jira Sync Results", show_lines=True)
+    table.add_column("PR", style="cyan", width=6)
+    table.add_column("Title", min_width=25)
+    table.add_column("Ticket", style="bold", width=12)
+    table.add_column("Action", width=18)
+    table.add_column("Status", width=15)
+
+    for r in results:
+        style = "green" if r["action"] == "transitioned" else "dim"
+        table.add_row(
+            f"#{r['pr_number']}",
+            r["pr_title"][:40],
+            r["ticket_key"],
+            f"[{style}]{r['action']}[/{style}]",
+            r["target_status"],
+        )
+    console.print(table)
+
+
+def show_pr_ticket_link(
+    pr_number: int, pr_url: str, ticket_key: str, jira_url: str
+) -> None:
+    """Show the link created between a PR and Jira ticket."""
+    table = Table(title="PR ↔ Jira Linked", show_lines=False)
+    table.add_column("Item", style="bold")
+    table.add_column("Link")
+    table.add_row("PR", f"#{pr_number} — {pr_url}")
+    table.add_row("Jira", f"{ticket_key} — {jira_url}/browse/{ticket_key}")
+    console.print(table)
